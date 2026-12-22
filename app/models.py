@@ -94,6 +94,24 @@ class ReceiptItem(Base):
     category: Mapped[str] = mapped_column(String(80), default="другое")
     vat_rate: Mapped[str | None] = mapped_column(String(30))
     receipt: Mapped[Receipt] = relationship(back_populates="items")
+    details: Mapped[ReceiptItemDetails | None] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class ReceiptItemDetails(Base):
+    __tablename__ = "receipt_item_details"
+
+    item_id: Mapped[int] = mapped_column(
+        ForeignKey("receipt_items.id", ondelete="CASCADE"), primary_key=True
+    )
+    parser_version: Mapped[int]
+    vat_rate: Mapped[str | None] = mapped_column(String(30))
+    subject_type: Mapped[str | None] = mapped_column(String(30))
+    settlement_method: Mapped[str | None] = mapped_column(String(30))
+    name_marker: Mapped[str | None] = mapped_column(String(4))
+    marking_status: Mapped[str | None] = mapped_column(String(4))
+    ean13: Mapped[str | None] = mapped_column(String(13))
 
 
 class ProductAlias(Base):

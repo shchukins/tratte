@@ -30,6 +30,64 @@ def _lines(soup: BeautifulSoup) -> list[str]:
     return [" ".join(value.split()) for value in soup.stripped_strings if value.strip()]
 
 
+_VAT = re.compile(r"(?:НДС\s+\d{1,2}(?:/\d{1,3})?\s*%?|без НДС|НДС не облагается)", re.I)
+_SUBJECTS = {"товар", "тм", "атм", "услуга", "работа", "платёж", "платеж"}
+_METHODS = {
+    "полный расчет",
+    "предоплата 100%",
+    "предоплата",
+    "аванс",
+    "частичный расчет и кредит",
+    "передача в кредит",
+    "оплата кредита",
+}
+_ITEM_END = re.compile(r"^(?:итого?|всего)(?=[:\s]|$)|^сумма ндс\b", re.I)
+
+
+def _ean13(value: str) -> str | None:
+    if (
+        re.fullmatch(r"[0-9]{13}", value)
+        and sum(int(digit) * (3 if index % 2 else 1) for index, digit in enumerate(value)) % 10 == 0
+    ):
+        return value
+    return None
+
+
+def _item_details(labels: list[str]) -> dict[str, str | None]:
+    normalized = [value.casefold().replace("ё", "е") for value in labels]
+    code = None
+    status = None
+    for label, value in zip(normalized, labels[1:], strict=False):
+        if label == "код товара":
+            code = _ean13(value)
+        if label.startswith("рез. пров. свед. о товаре") and value.upper() in {"М+", "М-", "М"}:
+            status = value.upper()
+    return {
+        "vat_rate": next((label for label in labels if _VAT.fullmatch(label)), None),
+        "subject_type": next((value for value in normalized if value in _SUBJECTS), None),
+        "settlement_method": next((value for value in normalized if value in _METHODS), None),
+        "marking_status": status,
+        "ean13": code,
+    }
+
+
+def _beeline_metadata(lines: list[str], start: int) -> list[str]:
+    labels = []
+    for index in range(start, len(lines)):
+        value = lines[index]
+        if (
+            _ITEM_END.match(value)
+            or value == "Цена * Кол"
+            or (
+                re.fullmatch(r"\d+\.?", value)
+                and (index == start or lines[index - 1].casefold() != "код товара")
+            )
+        ):
+            break
+        labels.append(value)
+    return labels
+
+
 def _payment_from_lines(lines: list[str]) -> str | None:
     for label, method in (("БЕЗНАЛИЧНЫ", "безналичный"), ("НАЛИЧНЫ", "наличный")):
         for index, line in enumerate(lines):
@@ -207,11 +265,6 @@ class BeelineOfdParser(StructuredHtmlParser):
                 name_index -= 1
             if name_index < 0:
                 continue
-            vat = (
-                lines[index + 1]
-                if index + 1 < len(lines) and lines[index + 1].startswith("НДС")
-                else None
-            )
             items.append(
                 ParsedItem(
                     original_name=lines[name_index],
@@ -219,7 +272,7 @@ class BeelineOfdParser(StructuredHtmlParser):
                     quantity=_decimal(match.group(2)),
                     unit=match.group(3),
                     total=_decimal(match.group(4)),
-                    vat_rate=vat,
+                    **_item_details(_beeline_metadata(lines, index + 1)),
                 )
             )
         return items
@@ -255,21 +308,20 @@ class FirstOfdParser(StructuredHtmlParser):
         except ValueError:
             return items
         end = next(
-            (index for index in range(start + 1, len(lines)) if lines[index].startswith("ИТОГО")),
+            (index for index in range(start + 1, len(lines)) if _ITEM_END.match(lines[index])),
             len(lines),
         )
         numeric = re.compile(r"^[\d.,]+$")
-        for index in range(start + 1, end - 4):
-            if not re.fullmatch(r"\d+\.", lines[index]):
+        boundaries = [
+            index for index in range(start + 1, end) if re.fullmatch(r"\d+\.", lines[index])
+        ]
+        for index, next_index in zip(boundaries, boundaries[1:] + [end], strict=False):
+            if next_index < index + 5:
                 continue
             name, price, quantity, amount = lines[index + 1 : index + 5]
             if not all(numeric.fullmatch(value) for value in (price, quantity, amount)):
                 continue
             unit_match = re.search(r",\s*(шт|кг|г|л|мл)\.?$", name, flags=re.IGNORECASE)
-            vat = next(
-                (value for value in lines[index + 5 : index + 10] if value.startswith("НДС")),
-                None,
-            )
             items.append(
                 ParsedItem(
                     original_name=name,
@@ -277,7 +329,7 @@ class FirstOfdParser(StructuredHtmlParser):
                     quantity=_decimal(quantity),
                     unit=unit_match.group(1) if unit_match else None,
                     total=_decimal(amount),
-                    vat_rate=vat,
+                    **_item_details(lines[index + 5 : next_index]),
                 )
             )
         return items
@@ -317,17 +369,18 @@ class MagnitOfdParser(StructuredHtmlParser):
                 re.fullmatch(r"\d+(?:[.,]\d+)?", value) for value in values[1:]
             ):
                 continue
-            vat_rate = None
+            labels = []
             unit = None
-            for sibling in row.find_next_siblings("tr", limit=8):
+            for sibling in row.find_next_siblings("tr"):
                 sibling_cells = sibling.find_all("td", recursive=False)
                 sibling_values = [_text(cell) for cell in sibling_cells]
                 if len(sibling_values) == 4 and all(
                     re.fullmatch(r"\d+(?:[.,]\d+)?", value) for value in sibling_values[1:]
                 ):
                     break
-                if sibling_values and sibling_values[0].upper().startswith("НДС"):
-                    vat_rate = sibling_values[0]
+                if sibling_values and _ITEM_END.match(sibling_values[0]):
+                    break
+                labels.extend(sibling_values)
                 if sibling_values and sibling_values[0].upper().startswith("МЕРА КОЛИЧЕСТВА"):
                     unit = sibling_values[1] if len(sibling_values) > 1 else None
             items.append(
@@ -337,7 +390,7 @@ class MagnitOfdParser(StructuredHtmlParser):
                     unit_price=_decimal(values[2]),
                     total=_decimal(values[3]),
                     unit=unit,
-                    vat_rate=vat_rate,
+                    **_item_details(labels),
                 )
             )
         return items

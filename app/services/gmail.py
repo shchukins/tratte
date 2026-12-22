@@ -179,7 +179,7 @@ class GmailIntegrationService:
         self.session.commit()
         return integration
 
-    def client(self) -> GmailClient:
+    def client(self, *, persist_refresh: bool = True) -> GmailClient:
         integration = self.session.scalar(select(GmailIntegration).order_by(GmailIntegration.id))
         if integration is None:
             raise RuntimeError("Gmail не подключён. Сначала выполните: app gmail-auth")
@@ -187,8 +187,9 @@ class GmailIntegrationService:
         credentials = Credentials.from_authorized_user_info(info, [GMAIL_READONLY_SCOPE])
         if credentials.expired and credentials.refresh_token:
             credentials.refresh(Request())
-            integration.encrypted_token = self.secrets.encrypt(credentials.to_json())
-            self.session.commit()
+            if persist_refresh:
+                integration.encrypted_token = self.secrets.encrypt(credentials.to_json())
+                self.session.commit()
         from googleapiclient.discovery import build
 
         return GmailClient(build("gmail", "v1", credentials=credentials), self.settings)

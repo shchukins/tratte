@@ -13,6 +13,10 @@ class ParsedItem:
     total: Decimal
     unit: str | None = None
     vat_rate: str | None = None
+    subject_type: str | None = None
+    settlement_method: str | None = None
+    marking_status: str | None = None
+    ean13: str | None = None
 
 
 @dataclass(slots=True)

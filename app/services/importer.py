@@ -7,11 +7,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import ProcessingStatus, Receipt, ReceiptItem, SyncRun, utc_now
+from app.models import ProcessingStatus, Receipt, ReceiptItem, ReceiptItemDetails, SyncRun, utc_now
 from app.parsers.base import ReceiptParseError
 from app.parsers.receipts import ParserRegistry
 from app.schemas import EmailMessage
 from app.services.normalization import ProductNormalizer
+from app.services.receipt_enrichment import detail_values
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +80,7 @@ class ReceiptImporter:
                         total=item.total,
                         category=product.category,
                         vat_rate=item.vat_rate,
+                        details=ReceiptItemDetails(**detail_values(item)),
                     )
                 )
             receipt.status = ProcessingStatus.PARSED

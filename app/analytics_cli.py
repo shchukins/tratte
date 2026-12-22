@@ -8,6 +8,7 @@ from pathlib import Path
 import typer
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.config import get_settings
 from app.db import SessionLocal, engine
 from app.models import AnalyticsMappingVersion
 from app.services.analytical_identity import (
@@ -18,6 +19,9 @@ from app.services.analytical_identity import (
     validate_version,
 )
 from app.services.analytical_marts import calculate
+from app.services.gmail import GmailIntegrationService
+from app.services.receipt_enrichment import candidate_report, enrich_history
+from app.services.secrets import FernetSecretStorage
 
 cli = typer.Typer(no_args_is_help=True)
 
@@ -32,6 +36,42 @@ def write_private_text(path: Path, document: str):
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(document)
         stream.write("\n")
+
+
+@cli.command("receipt-candidates")
+def receipt_candidates(start: str, end: str, output: Path, mapping_version: str | None = None):
+    """Export a new private review JSON for the half-open calendar period."""
+    try:
+        with SessionLocal() as session:
+            report = candidate_report(
+                session, date.fromisoformat(start), date.fromisoformat(end), mapping_version
+            )
+        write_private(output, report)
+    except (ValueError, OSError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"Name groups: {len(report['name_groups'])}. EAN groups: {len(report['ean_groups'])}."
+    )
+
+
+@cli.command("enrich-receipts")
+def enrich_receipts(
+    start: str, end: str, limit: int = typer.Option(50, min=1, max=500), apply: bool = False
+):
+    """Compare saved receipts with Gmail. Writes details only with --apply."""
+    try:
+        begin, stop = date.fromisoformat(start), date.fromisoformat(end)
+        if begin >= stop:
+            raise ValueError("Начало периода должно предшествовать концу")
+        settings = get_settings()
+        with SessionLocal() as session:
+            gmail = GmailIntegrationService(
+                session, settings, FernetSecretStorage(settings.token_encryption_key)
+            ).client(persist_refresh=False)
+            counts = enrich_history(session, gmail.fetch_message, begin, stop, limit, apply=apply)
+    except (ValueError, RuntimeError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps({"mode": "apply" if apply else "dry-run", **counts}, sort_keys=True))
 
 
 @cli.command("candidates")
