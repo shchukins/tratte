@@ -58,6 +58,7 @@ def test_vat_uses_only_receipt_totals_and_reports_coverage(session, html):
         "<tr><td>СУММА НДС 10%</td><td>11.77</td></tr>"
         "<tr><td>ИТОГО:</td>",
     )
+    first = first.replace("Кассовый чек.</td></tr><tr><td>Приход", "Кассовый чек. Приход")
     magnit = html("magnit_generic.html").replace("<p>N ФД:", "<p>НДС 10%: 6,82</p><p>N ФД:")
     beeline = html("beeline.html")
     messages = [
@@ -80,6 +81,12 @@ def test_vat_uses_only_receipt_totals_and_reports_coverage(session, html):
     }
     assert registry.parse(messages[1]).vat_amounts == {"10%": Decimal("6.82")}
     assert registry.parse(messages[2]).vat_amounts == {}
+    exempt = beeline.replace(
+        "<tr><td>ФД</td>", "<tr><td>СУММА БЕЗ НДС</td><td>290.61</td></tr><tr><td>ФД</td>"
+    )
+    assert registry.parse(
+        EmailMessage("exempt", "ofdreceipt@beeline.ru", "Чек", exempt)
+    ).vat_amounts == {"без НДС": Decimal("0.00")}
     importer = ReceiptImporter(session)
     for message in messages:
         importer.import_message(message)

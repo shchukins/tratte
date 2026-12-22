@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import get_settings
@@ -239,14 +239,18 @@ def enrich_history(
     limit: int,
     *,
     apply: bool = False,
+    pending_vat_only: bool = False,
 ) -> dict[str, int]:
     if not 1 <= limit <= 500:
         raise ValueError("Выберите от 1 до 500 чеков")
+    statement = select(Receipt.id, Receipt.gmail_message_id).where(*_period(session, start, end))
+    if pending_vat_only:
+        statement = statement.outerjoin(ReceiptVat).where(or_(
+            ReceiptVat.receipt_id.is_(None),
+            and_(Receipt.operation_type.is_(None), ReceiptVat.operation_type.is_(None)),
+        ))
     targets = session.execute(
-        select(Receipt.id, Receipt.gmail_message_id)
-        .where(*_period(session, start, end))
-        .order_by(Receipt.purchased_at, Receipt.id)
-        .limit(limit + 1)
+        statement.order_by(Receipt.purchased_at, Receipt.id).limit(limit + 1)
     ).all()
     session.rollback()
     counts = Counter(selected=min(limit, len(targets)), more_available=int(len(targets) > limit))
@@ -298,11 +302,18 @@ def enrich_history(
             if not amounts:
                 counts["vat_unavailable"] += 1
             elif receipt.vat:
-                counts["vat_unchanged" if receipt.vat.amounts == amounts else "vat_conflict"] += 1
+                if receipt.vat.amounts != amounts:
+                    counts["vat_conflict"] += 1
+                elif parsed.operation_type and not receipt.vat.operation_type:
+                    counts["vat_operation_written" if apply else "vat_operation_would_write"] += 1
+                    if apply:
+                        receipt.vat.operation_type = parsed.operation_type
+                else:
+                    counts["vat_unchanged"] += 1
             else:
                 counts["vat_written" if apply else "vat_would_write"] += 1
                 if apply:
-                    receipt.vat = ReceiptVat(amounts=amounts)
+                    receipt.vat = ReceiptVat(amounts=amounts, operation_type=parsed.operation_type)
             for old, new in zip(receipt.items, parsed.items, strict=True):
                 values = detail_values(new)
                 details = old.details

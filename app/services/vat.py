@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -16,7 +16,12 @@ from app.services.receipt_enrichment import _period
 def vat_summary(session: Session, start: date, end: date) -> dict:
     zone = ZoneInfo(get_settings().default_timezone)
     rows = session.execute(
-        select(Receipt.purchased_at, Receipt.store, Receipt.operation_type, ReceiptVat.amounts)
+        select(
+            Receipt.purchased_at,
+            Receipt.store,
+            func.coalesce(ReceiptVat.operation_type, Receipt.operation_type),
+            ReceiptVat.amounts,
+        )
         .outerjoin(ReceiptVat)
         .where(*_period(session, start, end), Receipt.currency == "RUB")
     )

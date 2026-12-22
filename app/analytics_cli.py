@@ -68,7 +68,8 @@ def receipt_candidates(start: str, end: str, output: Path, mapping_version: str 
 
 @cli.command("enrich-receipts")
 def enrich_receipts(
-    start: str, end: str, limit: int = typer.Option(50, min=1, max=500), apply: bool = False
+    start: str, end: str, limit: int = typer.Option(50, min=1, max=500), apply: bool = False,
+    pending_vat_only: bool = False,
 ):
     """Compare saved receipts with Gmail. Writes details only with --apply."""
     try:
@@ -80,7 +81,10 @@ def enrich_receipts(
             gmail = GmailIntegrationService(
                 session, settings, FernetSecretStorage(settings.token_encryption_key)
             ).client(persist_refresh=False)
-            counts = enrich_history(session, gmail.fetch_message, begin, stop, limit, apply=apply)
+            counts = enrich_history(
+                session, gmail.fetch_message, begin, stop, limit, apply=apply,
+                pending_vat_only=pending_vat_only,
+            )
     except (ValueError, RuntimeError) as exc:
         raise typer.BadParameter(str(exc)) from exc
     typer.echo(json.dumps({"mode": "apply" if apply else "dry-run", **counts}, sort_keys=True))

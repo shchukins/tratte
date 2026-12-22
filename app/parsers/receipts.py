@@ -116,10 +116,17 @@ def _receipt_vat(lines: list[str], total: Decimal) -> dict[str, Decimal]:
     if total_index is None:
         return {}
     amounts: dict[str, Decimal] = {}
+    exempt_total = None
     for i, line in enumerate(lines):
         if i > total_index and _RECEIPT_FOOTER.match(line):
             break
-        if i < total_index and not line.casefold().startswith("сумма ндс"):
+        if i < total_index and not line.casefold().startswith(("сумма ндс", "сумма без ндс")):
+            continue
+        exempt = re.fullmatch(r"(?:сумма\s+)?без ндс\s*:?\s*(.*)", line, re.I)
+        if exempt:
+            value = exempt.group(1) or (lines[i + 1] if i + 1 < len(lines) else "")
+            if _MONEY.fullmatch(value):
+                exempt_total = _decimal(value)
             continue
         match = _VAT_TOTAL.fullmatch(line)
         if match is None:
@@ -133,6 +140,8 @@ def _receipt_vat(lines: list[str], total: Decimal) -> dict[str, Decimal]:
         if key in amounts and amounts[key] != value:
             return {}
         amounts[key] = value
+    if not amounts and exempt_total == total:
+        return {"без НДС": Decimal("0.00")}
     return amounts if sum(amounts.values()) <= total else {}
 
 
@@ -347,8 +356,12 @@ class FirstOfdParser(StructuredHtmlParser):
         parsed.location = next(
             (line for line in lines if re.match(r"^\d{6},\s+", line)), parsed.location
         )
-        parsed.operation_type = (
-            "ПРИХОД" if any(line.casefold() == "приход" for line in lines) else None
+        operation = re.compile(
+            r"(?:кассовый чек[.:]?\s+)?(возврат прихода|приход|возврат расхода|расход)", re.I
+        )
+        parsed.operation_type = next(
+            (match.group(1).upper() for line in lines if (match := operation.fullmatch(line))),
+            parsed.operation_type,
         )
         parsed.payment_method = _payment_from_lines(lines) or parsed.payment_method
         return parsed

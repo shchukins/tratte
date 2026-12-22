@@ -126,6 +126,7 @@ class ReceiptVat(Base):
         ForeignKey("receipts.id", ondelete="CASCADE"), primary_key=True
     )
     amounts: Mapped[dict[str, str]] = mapped_column(JSON)
+    operation_type: Mapped[str | None] = mapped_column(String(40))
 
 
 class StorePriceAlias(Base):

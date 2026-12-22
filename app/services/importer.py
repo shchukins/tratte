@@ -77,7 +77,10 @@ class ReceiptImporter:
             ):
                 setattr(receipt, field, getattr(parsed, field))
             if parsed.vat_amounts:
-                receipt.vat = ReceiptVat(amounts={k: str(v) for k, v in parsed.vat_amounts.items()})
+                receipt.vat = ReceiptVat(
+                    amounts={k: str(v) for k, v in parsed.vat_amounts.items()},
+                    operation_type=parsed.operation_type,
+                )
             normalizer = ProductNormalizer(self.session)
             for item in parsed.items:
                 product = normalizer.normalize(item.original_name)
