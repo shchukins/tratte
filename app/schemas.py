@@ -17,6 +17,7 @@ class ParsedItem:
     settlement_method: str | None = None
     marking_status: str | None = None
     ean13: str | None = None
+    marked_ean13: str | None = None
 
 
 @dataclass(slots=True)
@@ -35,6 +36,7 @@ class ParsedReceipt:
     fiscal_document_number: str | None
     fiscal_sign: str | None
     items: list[ParsedItem] = field(default_factory=list)
+    vat_amounts: dict[str, Decimal] = field(default_factory=dict)
 
     @property
     def fiscal_fingerprint(self) -> str | None:

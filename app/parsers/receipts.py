@@ -56,10 +56,15 @@ def _ean13(value: str) -> str | None:
 def _item_details(labels: list[str]) -> dict[str, str | None]:
     normalized = [value.casefold().replace("ё", "е") for value in labels]
     code = None
+    marked_ean13 = None
     status = None
     for label, value in zip(normalized, labels[1:], strict=False):
         if label == "код товара":
             code = _ean13(value)
+            # Keep only the trade item code from GS1 (01) + (21), without the serial.
+            marked = re.fullmatch(r"010([0-9]{13})21[^\s]+", value)
+            if marked:
+                marked_ean13 = _ean13(marked.group(1))
         if label.startswith("рез. пров. свед. о товаре") and value.upper() in {"М+", "М-", "М"}:
             status = value.upper()
     return {
@@ -68,6 +73,7 @@ def _item_details(labels: list[str]) -> dict[str, str | None]:
         "settlement_method": next((value for value in normalized if value in _METHODS), None),
         "marking_status": status,
         "ean13": code,
+        "marked_ean13": marked_ean13,
     }
 
 
@@ -86,6 +92,54 @@ def _beeline_metadata(lines: list[str], start: int) -> list[str]:
             break
         labels.append(value)
     return labels
+
+
+_VAT_TOTAL = re.compile(r"^(?:сумма\s+)?ндс\s+(\d{1,2}(?:/\d{1,3})?\s*%)\s*:?\s*(.*)$", re.I)
+_MONEY = re.compile(r"^\d[\d ]*(?:[.,]\d{2})?$")
+_RECEIPT_FOOTER = re.compile(
+    r"^(?:№\s*авт|сно\b|осн\b|сайт\b|версия\b|(?:[№n]\s*)?ф[днп]\b|"
+    r"рн\s+ккт|применяемая система|эл\.\s*почта)",
+    re.I,
+)
+
+
+def _receipt_vat(lines: list[str], total: Decimal) -> dict[str, Decimal]:
+    # First OFD prints explicit receipt VAT totals immediately before the total.
+    total_index = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if re.match(r"^итого?(?:[:\s]|$)", line, re.I) and _total_at(lines, i) == total
+        ),
+        None,
+    )
+    if total_index is None:
+        return {}
+    amounts: dict[str, Decimal] = {}
+    for i, line in enumerate(lines):
+        if i > total_index and _RECEIPT_FOOTER.match(line):
+            break
+        if i < total_index and not line.casefold().startswith("сумма ндс"):
+            continue
+        match = _VAT_TOTAL.fullmatch(line)
+        if match is None:
+            continue
+        rate, amount = match.groups()
+        amount = amount or (lines[i + 1] if i + 1 < len(lines) else "")
+        if not _MONEY.fullmatch(amount):
+            continue
+        key = rate.replace(" ", "")
+        value = _decimal(amount)
+        if key in amounts and amounts[key] != value:
+            return {}
+        amounts[key] = value
+    return amounts if sum(amounts.values()) <= total else {}
+
+
+def _total_at(lines: list[str], index: int) -> Decimal | None:
+    value = re.sub(r"^итого?\s*:?\s*", "", lines[index], flags=re.I)
+    value = value or (lines[index + 1] if index + 1 < len(lines) else "")
+    return _decimal(value) if _MONEY.fullmatch(value) else None
 
 
 def _payment_from_lines(lines: list[str]) -> str | None:
@@ -141,6 +195,7 @@ class StructuredHtmlParser(ReceiptParser):
             fiscal_document_number=self._field(full_text, [r"(?:фд|фд №)\s*[:№]?\s*(\d+)"]),
             fiscal_sign=self._field(full_text, [r"(?:фпд|фп|фпд №)\s*[:№]?\s*(\d+)"]),
             items=items,
+            vat_amounts=_receipt_vat(_lines(soup), total),
         )
 
     def _items(self, soup: BeautifulSoup) -> list[ParsedItem]:

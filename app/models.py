@@ -5,6 +5,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     CheckConstraint,
     Date,
@@ -74,6 +75,9 @@ class Receipt(Base):
     source_subject: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    vat: Mapped[ReceiptVat | None] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True
+    )
     items: Mapped[list[ReceiptItem]] = relationship(
         back_populates="receipt", cascade="all, delete-orphan", order_by="ReceiptItem.id"
     )
@@ -87,6 +91,7 @@ class ReceiptItem(Base):
     )
     original_name: Mapped[str] = mapped_column(Text)
     normalized_name: Mapped[str] = mapped_column(Text, index=True)
+    price_history_name: Mapped[str | None] = mapped_column(Text)
     unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     quantity: Mapped[Decimal] = mapped_column(Numeric(12, 3))
     unit: Mapped[str | None] = mapped_column(String(20))
@@ -112,6 +117,24 @@ class ReceiptItemDetails(Base):
     name_marker: Mapped[str | None] = mapped_column(String(4))
     marking_status: Mapped[str | None] = mapped_column(String(4))
     ean13: Mapped[str | None] = mapped_column(String(13))
+
+
+class ReceiptVat(Base):
+    __tablename__ = "receipt_vat"
+
+    receipt_id: Mapped[int] = mapped_column(
+        ForeignKey("receipts.id", ondelete="CASCADE"), primary_key=True
+    )
+    amounts: Mapped[dict[str, str]] = mapped_column(JSON)
+
+
+class StorePriceAlias(Base):
+    __tablename__ = "store_price_aliases"
+
+    store: Mapped[str] = mapped_column(String(100), primary_key=True)
+    source_name: Mapped[str] = mapped_column(Text, primary_key=True)
+    label: Mapped[str] = mapped_column(Text)
+    expected_ean13: Mapped[str | None] = mapped_column(String(13))
 
 
 class ProductAlias(Base):

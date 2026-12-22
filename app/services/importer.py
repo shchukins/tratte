@@ -7,11 +7,20 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import ProcessingStatus, Receipt, ReceiptItem, ReceiptItemDetails, SyncRun, utc_now
+from app.models import (
+    ProcessingStatus,
+    Receipt,
+    ReceiptItem,
+    ReceiptItemDetails,
+    ReceiptVat,
+    SyncRun,
+    utc_now,
+)
 from app.parsers.base import ReceiptParseError
 from app.parsers.receipts import ParserRegistry
 from app.schemas import EmailMessage
 from app.services.normalization import ProductNormalizer
+from app.services.price_series import price_series_name
 from app.services.receipt_enrichment import detail_values
 
 logger = logging.getLogger(__name__)
@@ -67,6 +76,8 @@ class ReceiptImporter:
                 "fiscal_fingerprint",
             ):
                 setattr(receipt, field, getattr(parsed, field))
+            if parsed.vat_amounts:
+                receipt.vat = ReceiptVat(amounts={k: str(v) for k, v in parsed.vat_amounts.items()})
             normalizer = ProductNormalizer(self.session)
             for item in parsed.items:
                 product = normalizer.normalize(item.original_name)
@@ -74,6 +85,13 @@ class ReceiptImporter:
                     ReceiptItem(
                         original_name=item.original_name,
                         normalized_name=product.name,
+                        price_history_name=price_series_name(
+                            self.session,
+                            parsed.store,
+                            item.original_name,
+                            item.unit,
+                            item.ean13 or item.marked_ean13,
+                        ),
                         unit_price=item.unit_price,
                         quantity=item.quantity,
                         unit=item.unit,

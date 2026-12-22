@@ -80,6 +80,7 @@ def test_start_menu_and_registered_handlers(bot_context):
         "top",
         "stores",
         "prices",
+        "vat",
         "last",
         "sync",
         "status",

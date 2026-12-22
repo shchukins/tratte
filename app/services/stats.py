@@ -227,12 +227,14 @@ class StatsService:
         )
 
     def price_history(self, query: str) -> list[tuple[datetime, str, Decimal]]:
+        name = func.coalesce(ReceiptItem.price_history_name, ReceiptItem.normalized_name)
+        escaped_query = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         statement = (
-            select(Receipt.purchased_at, ReceiptItem.normalized_name, ReceiptItem.unit_price)
+            select(Receipt.purchased_at, name, ReceiptItem.unit_price)
             .join(ReceiptItem.receipt)
             .where(
                 Receipt.status == ProcessingStatus.PARSED,
-                ReceiptItem.normalized_name.ilike(f"%{query}%"),
+                name.ilike(f"%{escaped_query}%", escape="\\"),
             )
             .order_by(Receipt.purchased_at.desc())
             .limit(20)

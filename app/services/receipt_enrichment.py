@@ -19,6 +19,7 @@ from app.models import (
     Receipt,
     ReceiptItem,
     ReceiptItemDetails,
+    ReceiptVat,
 )
 from app.parsers.base import ReceiptParseError
 from app.parsers.receipts import ParserRegistry
@@ -293,6 +294,15 @@ def enrich_history(
             counts["line_mismatch"] += 1
         else:
             counts["matched"] += 1
+            amounts = {key: str(value) for key, value in parsed.vat_amounts.items()}
+            if not amounts:
+                counts["vat_unavailable"] += 1
+            elif receipt.vat:
+                counts["vat_unchanged" if receipt.vat.amounts == amounts else "vat_conflict"] += 1
+            else:
+                counts["vat_written" if apply else "vat_would_write"] += 1
+                if apply:
+                    receipt.vat = ReceiptVat(amounts=amounts)
             for old, new in zip(receipt.items, parsed.items, strict=True):
                 values = detail_values(new)
                 details = old.details

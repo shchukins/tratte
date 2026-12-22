@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import date, timedelta
 from functools import wraps
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -29,6 +30,7 @@ from app.services.reports import (
 )
 from app.services.stats import StatsService
 from app.services.sync import sync_receipts
+from app.services.vat import vat_summary
 
 Handler = Callable[[Update, ContextTypes.DEFAULT_TYPE], Awaitable[None]]
 
@@ -38,6 +40,7 @@ HELP = """👋 <b>Tratte · ваши покупки</b>
 /today — расходы сегодня
 /week — текущая неделя
 /month — текущий месяц
+/vat — НДС по чекам за текущий месяц
 
 <b>Покупки и магазины</b>
 /top [today|week|month] — топ товаров
@@ -157,6 +160,39 @@ async def prices_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     with SessionLocal() as session:
         rows = StatsService(session).price_history(query)
     await reply_html(update, prices_report(query, rows, get_settings().default_timezone))
+
+
+@allowed
+async def vat_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    with SessionLocal() as session:
+        today = StatsService(session, get_settings().default_timezone).local_now().date()
+        try:
+            if not context.args:
+                start, end = today.replace(day=1), today + timedelta(days=1)
+            elif len(context.args) == 2:
+                start, end = map(date.fromisoformat, context.args)
+            else:
+                raise ValueError
+            result = vat_summary(session, start, end)
+        except ValueError:
+            await reply_html(
+                update, "Укажите две даты, например <code>/vat 2026-08-01 2026-09-01</code>. "
+                "Конечная дата не входит в период."
+            )
+            return
+    total = result["total_vat_rub"]
+    rows = [
+        f"<b>НДС в чеках · {start:%d.%m.%Y}–{end - timedelta(days=1):%d.%m.%Y}</b>",
+        f"Чеки с указанной суммой НДС — {result['covered_receipts']}/{result['purchase_receipts']}",
+    ]
+    if total is None:
+        rows.append("В этом периоде нет покупок с указанной суммой НДС.")
+    else:
+        rows.append(f"Всего — <b>{total} ₽</b>")
+        rows.extend(f"• {rate} — {amount} ₽" for rate, amount in result["rates"].items())
+    if result["other_operation_receipts"]:
+        rows.append(f"Прочие и неизвестные операции — {result['other_operation_receipts']}")
+    await reply_html(update, "\n".join(rows))
 
 
 @allowed
@@ -311,6 +347,7 @@ def build_application() -> Application:
     application.add_handler(CommandHandler("top", top_command))
     application.add_handler(CommandHandler("stores", stores_command))
     application.add_handler(CommandHandler("prices", prices_command))
+    application.add_handler(CommandHandler("vat", vat_command))
     application.add_handler(CommandHandler("last", last_command))
     application.add_handler(CommandHandler("sync", sync_command))
     application.add_handler(CommandHandler("status", status_command))

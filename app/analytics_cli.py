@@ -22,6 +22,7 @@ from app.services.analytical_marts import calculate
 from app.services.gmail import GmailIntegrationService
 from app.services.receipt_enrichment import candidate_report, enrich_history
 from app.services.secrets import FernetSecretStorage
+from app.services.vat import vat_summary
 
 cli = typer.Typer(no_args_is_help=True)
 
@@ -36,6 +37,17 @@ def write_private_text(path: Path, document: str):
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(document)
         stream.write("\n")
+
+
+@cli.command("vat-summary")
+def receipt_vat_summary(start: str, end: str):
+    """Report fiscal VAT by month, store and rate for a half-open date interval."""
+    try:
+        with SessionLocal() as session:
+            summary = vat_summary(session, date.fromisoformat(start), date.fromisoformat(end))
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(summary, ensure_ascii=False, indent=2))
 
 
 @cli.command("receipt-candidates")
