@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -8,6 +8,7 @@ from app.parsers.receipts import ParserRegistry
 from app.schemas import EmailMessage
 from app.services.importer import ReceiptImporter
 from app.services.price_series import price_series_name
+from app.services.reports import period_report
 from app.services.stats import StatsService
 from app.services.vat import vat_summary
 
@@ -95,3 +96,6 @@ def test_vat_uses_only_receipt_totals_and_reports_coverage(session, html):
     assert summary["rates"] == {"10%": "18.59", "22%": "35.89"}
     assert summary["covered_receipts"] == 2
     assert summary["missing_vat_receipts"] == 1
+    stats = StatsService(session).period("month", datetime(2026, 8, 31, 23, 59))
+    report = period_report(stats, "Текущий месяц")
+    assert "НДС по чекам: <b>54,48 ₽</b> · указано в 2 из 3 чеков" in report

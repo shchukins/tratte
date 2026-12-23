@@ -6,9 +6,10 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import ProcessingStatus, Receipt, ReceiptItem, SyncRun
+from app.services.vat import is_purchase_operation
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,9 @@ class PeriodStats:
     comparison_end: datetime
     previous_start: datetime
     previous_end: datetime
+    total_vat: Decimal | None
+    vat_receipt_count: int
+    purchase_receipt_count: int
 
 
 @dataclass(frozen=True)
@@ -96,7 +100,7 @@ class StatsService:
         rows = list(
             self.session.scalars(
                 select(Receipt)
-                .options(selectinload(Receipt.items))
+                .options(selectinload(Receipt.items), joinedload(Receipt.vat))
                 .where(
                     Receipt.status == ProcessingStatus.PARSED,
                     Receipt.purchased_at >= start,
@@ -109,7 +113,21 @@ class StatsService:
         spend: dict[str, Decimal] = {}
         quantities: dict[str, Decimal] = {}
         categories: dict[str, Decimal] = {}
+        total_vat = Decimal("0.00")
+        vat_receipt_count = purchase_receipt_count = 0
         for receipt in rows:
+            vat = receipt.vat
+            operation = (
+                vat.operation_type
+                if vat is not None and vat.operation_type is not None
+                else receipt.operation_type
+            )
+            if receipt.currency == "RUB" and is_purchase_operation(operation):
+                purchase_receipt_count += 1
+                if vat is not None and vat.amounts:
+                    vat_receipt_count += 1
+                    total_vat += sum(Decimal(amount) for amount in vat.amounts.values())
+
             store = receipt.store or receipt.seller or "Неизвестно"
             stores[store] = stores.get(store, Decimal("0")) + (receipt.total or Decimal("0"))
             for item in receipt.items:
@@ -157,6 +175,9 @@ class StatsService:
             comparison_end=comparison_end,
             previous_start=previous_start,
             previous_end=previous_end,
+            total_vat=total_vat if vat_receipt_count else None,
+            vat_receipt_count=vat_receipt_count,
+            purchase_receipt_count=purchase_receipt_count,
         )
 
     def receipt_filters(self, period: str | None = None, now: datetime | None = None):

@@ -64,6 +64,15 @@ def ranking(title: str, rows: list[tuple[str, Decimal]], *, by_quantity: bool = 
     )
 
 
+def vat_line(stats: PeriodStats) -> str:
+    if stats.total_vat is None:
+        return "НДС по чекам: нет данных"
+    line = f"НДС по чекам: <b>{money(stats.total_vat)}</b>"
+    if stats.vat_receipt_count < stats.purchase_receipt_count:
+        line += f" · указано в {stats.vat_receipt_count} из {stats.purchase_receipt_count} чеков"
+    return line
+
+
 def period_report(stats: PeriodStats, title: str, *, show_categories: bool = False) -> str:
     last_day = stats.end
     dates = stats.start.strftime("%d.%m.%Y")
@@ -71,11 +80,12 @@ def period_report(stats: PeriodStats, title: str, *, show_categories: bool = Fal
         dates += f" — {last_day:%d.%m.%Y}"
     lines = [f"📊 <b>{label(title)}</b>", f"<i>{dates} · до {stats.end:%H:%M}</i>", ""]
     if not stats.receipt_count:
-        lines.append("За этот период расходов пока нет.")
+        lines.extend(["За этот период расходов пока нет.", vat_line(stats)])
         return "\n".join(lines)
     lines.extend(
         [
             f"Всего потрачено: <b>{money(stats.total)}</b>",
+            vat_line(stats),
             f"Чеков: <b>{stats.receipt_count}</b>",
             f"Средний чек: <b>{money(stats.average)}</b>",
         ]
@@ -232,6 +242,7 @@ def weekly_summary_report(stats: PeriodStats) -> str:
         f"<i>{stats.start:%d.%m.%Y} — {last_day:%d.%m.%Y}</i>",
         "",
         f"Всего потрачено: <b>{money(stats.total)}</b>",
+        vat_line(stats),
         f"Чеков: <b>{stats.receipt_count}</b>",
         f"Средний чек: <b>{money(stats.average)}</b>",
     ]

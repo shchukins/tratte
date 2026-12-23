@@ -11,14 +11,16 @@ from sqlalchemy.orm import sessionmaker
 from telegram.error import Forbidden
 
 from app.config import Settings
-from app.models import Receipt, ReceiptItem, WeeklySummaryDelivery
+from app.models import Receipt, ReceiptItem, ReceiptVat, WeeklySummaryDelivery
 from app.scheduler import run_scheduler
 from app.services.reports import weekly_summary_report
 from app.services.stats import StatsService
 from app.services.weekly_summary import send_weekly_summaries
 
 
-def receipt(session, when, amount, *, category="другое", status="parsed", item_total=None):
+def receipt(
+    session, when, amount, *, category="другое", status="parsed", item_total=None, vat=None
+):
     value = Decimal(amount)
     session.add(
         Receipt(
@@ -26,6 +28,8 @@ def receipt(session, when, amount, *, category="другое", status="parsed", 
             purchased_at=when,
             total=value,
             status=status,
+            operation_type="Приход",
+            vat=ReceiptVat(amounts=vat) if vat is not None else None,
             items=[
                 ReceiptItem(
                     original_name="Товар",
@@ -71,11 +75,11 @@ def run_delivery(session, bot, current, config=None):
 
 def test_completed_week_includes_sunday_and_excludes_next_monday(session):
     receipt(session, datetime(2026, 9, 28), "100")
-    receipt(session, datetime(2026, 10, 4, 23, 59, 59), "50")
-    receipt(session, datetime(2026, 10, 5), "999")
+    receipt(session, datetime(2026, 10, 4, 23, 59, 59), "50", vat={"10%": "4.55"})
+    receipt(session, datetime(2026, 10, 5), "999", vat={"10%": "90.82"})
     receipt(session, datetime(2026, 9, 21), "100")
     receipt(session, datetime(2026, 9, 27, 23, 59, 59), "200")
-    receipt(session, datetime(2026, 9, 28, 1), "900", status="failed")
+    receipt(session, datetime(2026, 9, 28, 1), "900", status="failed", vat={"10%": "81.82"})
     receipt(session, datetime(2026, 9, 20, 23, 59, 59), "900")
     stats = StatsService(session).completed_week(datetime(2026, 10, 5, 9))
     assert stats.total == Decimal("150")
@@ -86,6 +90,7 @@ def test_completed_week_includes_sunday_and_excludes_next_monday(session):
     assert "28.09.2026 — 04.10.2026" in report
     assert "21.09.2026 — 27.09.2026" in report
     assert "−150,00 ₽ · -50,0%" in report
+    assert "НДС по чекам: <b>4,55 ₽</b> · указано в 1 из 2 чеков" in report
     assert "до 00:00" not in report
 
 
@@ -126,6 +131,7 @@ def test_summary_categories_use_all_item_totals_for_shares_and_escape_html(sessi
 def test_empty_week_is_reported_and_compared_to_previous(session):
     report = weekly_summary_report(StatsService(session).completed_week(datetime(2026, 10, 5)))
     assert "За эту неделю разобранных чеков нет" in report
+    assert "НДС по чекам: нет данных" in report
     assert "Нет данных для сравнения" in report
     receipt(session, datetime(2026, 9, 22), "100")
     report = weekly_summary_report(StatsService(session).completed_week(datetime(2026, 10, 5)))
@@ -141,6 +147,7 @@ def test_previous_zero_does_not_divide_by_zero(session):
 
 
 def test_success_is_durable_per_recipient_and_week(session):
+    receipt(session, datetime(2026, 10, 1), "100", vat={"без НДС": "0.00"})
     bot = MagicMock(send_message=AsyncMock())
     run_delivery(session, bot, datetime(2026, 10, 5, 9))
     assert bot.send_message.await_count == 2
@@ -149,6 +156,7 @@ def test_success_is_durable_per_recipient_and_week(session):
     assert call["parse_mode"] == "HTML"
     assert call["reply_markup"] is not None
     assert call["chat_id"] in {1, 2}
+    assert "НДС по чекам: <b>0,00 ₽</b>" in call["text"]
     factory = run_delivery(session, bot, datetime(2026, 10, 7, 12))
     factory.assert_not_called()
     assert bot.send_message.await_count == 2

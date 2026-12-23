@@ -13,6 +13,10 @@ from app.models import Receipt, ReceiptVat
 from app.services.receipt_enrichment import _period
 
 
+def is_purchase_operation(operation: str | None) -> bool:
+    return (operation or "").strip().casefold() == "приход"
+
+
 def vat_summary(session: Session, start: date, end: date) -> dict:
     zone = ZoneInfo(get_settings().default_timezone)
     rows = session.execute(
@@ -29,7 +33,7 @@ def vat_summary(session: Session, start: date, end: date) -> dict:
     buckets = defaultdict(Decimal)
     purchases = covered = other = 0
     for purchased_at, store, operation, amounts in rows:
-        if (operation or "").strip().casefold() != "приход":
+        if not is_purchase_operation(operation):
             other += 1
             continue
         purchases += 1
